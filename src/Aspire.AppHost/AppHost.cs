@@ -1,5 +1,3 @@
-using Microsoft.Extensions.DependencyInjection;
-
 var builder = DistributedApplication.CreateBuilder(args);
 
 var aspireDB = Environment.GetEnvironmentVariable("ASPIRE_DATABASE_TYPE");

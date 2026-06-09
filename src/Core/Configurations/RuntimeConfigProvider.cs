@@ -9,6 +9,7 @@ using Azure.DataApiBuilder.Config;
 using Azure.DataApiBuilder.Config.NamingPolicies;
 using Azure.DataApiBuilder.Config.ObjectModel;
 using Azure.DataApiBuilder.Service.Exceptions;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
 
@@ -47,11 +48,29 @@ public class RuntimeConfigProvider : IDisposable
     private DabChangeToken _changeToken = new();
     private readonly IDisposable _changeTokenRegistration;
     private bool _disposed;
+    private IHttpContextAccessor? _httpContextAccessor;
+    private IRequestDataSourceResolver? _requestDataSourceResolver;
 
     public RuntimeConfigProvider(RuntimeConfigLoader runtimeConfigLoader)
+        : this(runtimeConfigLoader, httpContextAccessor: null, requestDataSourceResolver: null)
+    {
+    }
+
+    public RuntimeConfigProvider(
+        RuntimeConfigLoader runtimeConfigLoader,
+        IHttpContextAccessor? httpContextAccessor,
+        IRequestDataSourceResolver? requestDataSourceResolver)
     {
         _configLoader = runtimeConfigLoader;
+        _httpContextAccessor = httpContextAccessor;
+        _requestDataSourceResolver = requestDataSourceResolver;
         _changeTokenRegistration = ChangeToken.OnChange(_configLoader.GetChangeToken, RaiseChanged);
+    }
+
+    public void InitializeRequestResolver(IHttpContextAccessor? httpContextAccessor, IRequestDataSourceResolver? requestDataSourceResolver)
+    {
+        _httpContextAccessor = httpContextAccessor;
+        _requestDataSourceResolver = requestDataSourceResolver;
     }
 
     /// <summary>
@@ -125,21 +144,39 @@ public class RuntimeConfigProvider : IDisposable
     /// <exception cref="DataApiBuilderException">Thrown when the loader is unable to load an instance of the config from its known location.</exception>
     public virtual RuntimeConfig GetConfig()
     {
+        RuntimeConfig config;
         if (_configLoader.RuntimeConfig is not null)
         {
-            return _configLoader.RuntimeConfig;
+            config = _configLoader.RuntimeConfig;
         }
-
-        // While loading the config file, replace all the environment variables with their values.
-        if (!_configLoader.TryLoadKnownConfig(out RuntimeConfig? runtimeConfig, replaceEnvVar: true))
+        else
         {
-            throw new DataApiBuilderException(
-                message: "Runtime config isn't setup.",
-                statusCode: HttpStatusCode.ServiceUnavailable,
-                subStatusCode: DataApiBuilderException.SubStatusCodes.ErrorInInitialization);
+            // While loading the config file, replace all the environment variables with their values.
+            if (!_configLoader.TryLoadKnownConfig(out RuntimeConfig? runtimeConfig, replaceEnvVar: true))
+            {
+                throw new DataApiBuilderException(
+                    message: "Runtime config isn't setup.",
+                    statusCode: HttpStatusCode.ServiceUnavailable,
+                    subStatusCode: DataApiBuilderException.SubStatusCodes.ErrorInInitialization);
+            }
+
+            config = runtimeConfig;
         }
 
-        return runtimeConfig;
+        if (_requestDataSourceResolver is not null && _httpContextAccessor?.HttpContext is HttpContext httpContext)
+        {
+            Dictionary<string, string> entityToDsCopy = new();
+            foreach (string entityName in config.Entities.Entities.Keys)
+            {
+                string defaultDsName = config.GetDataSourceNameFromEntityName(entityName);
+                string resolvedDsName = _requestDataSourceResolver.ResolveDataSourceName(httpContext, entityName, defaultDsName);
+                entityToDsCopy[entityName] = resolvedDsName;
+            }
+
+            config = config.CloneWithResolvedDataSourceAndMapping(httpContext, _requestDataSourceResolver, entityToDsCopy);
+        }
+
+        return config;
     }
 
     /// <summary>

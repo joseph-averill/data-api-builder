@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Azure.DataApiBuilder.Config.Converters;
 using Azure.DataApiBuilder.Service.Exceptions;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 
 namespace Azure.DataApiBuilder.Config.ObjectModel;
@@ -915,5 +916,35 @@ public record RuntimeConfig
 
         // Otherwise, inherit from the global runtime cache setting.
         return IsCachingEnabled;
+    }
+
+    /// <summary>
+    /// Clones the RuntimeConfig, overriding connection strings and/or entity-to-datasource mappings
+    /// for a request-specific dynamic configuration. Thread-safe and fast.
+    /// </summary>
+    public RuntimeConfig CloneWithResolvedDataSourceAndMapping(
+        HttpContext httpContext,
+        IRequestDataSourceResolver resolver,
+        Dictionary<string, string> entityToDsMapping)
+    {
+        RuntimeConfig cloned = this with { };
+        cloned._dataSourceNameToDataSource = new Dictionary<string, DataSource>(this._dataSourceNameToDataSource);
+        cloned._entityNameToDataSourceName = new Dictionary<string, string>(entityToDsMapping);
+
+        // Resolve connection strings for all unique datasources currently mapped
+        foreach (string dsName in cloned._dataSourceNameToDataSource.Keys.ToList())
+        {
+            DataSource originalDs = cloned._dataSourceNameToDataSource[dsName];
+            string resolvedConnString = resolver.ResolveConnectionString(httpContext, dsName, originalDs.ConnectionString);
+            DataSource newDs = originalDs with { ConnectionString = resolvedConnString };
+            cloned._dataSourceNameToDataSource[dsName] = newDs;
+
+            if (dsName == cloned.DefaultDataSourceName)
+            {
+                cloned = cloned with { DataSource = newDs };
+            }
+        }
+
+        return cloned;
     }
 }

@@ -56,6 +56,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Caching.StackExchangeRedis;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -122,7 +123,13 @@ namespace Azure.DataApiBuilder.Service
 
             services.AddSingleton(fileSystem);
             services.AddSingleton<FileSystemRuntimeConfigLoader>(sp => configLoader);
-            services.AddSingleton<RuntimeConfigProvider>(sp => configProvider);
+            services.AddSingleton<RuntimeConfigProvider>(sp =>
+            {
+                configProvider.InitializeRequestResolver(
+                    sp.GetService<IHttpContextAccessor>(),
+                    sp.GetService<IRequestDataSourceResolver>());
+                return configProvider;
+            });
 
             bool runtimeConfigAvailable = configProvider.TryGetConfig(out RuntimeConfig? runtimeConfig);
 
@@ -306,6 +313,8 @@ namespace Azure.DataApiBuilder.Service
             services.AddSingleton<IMutationEngineFactory, MutationEngineFactory>();
 
             services.AddSingleton<IMetadataProviderFactory, MetadataProviderFactory>();
+
+            services.TryAddSingleton<IRequestDataSourceResolver, DefaultRequestDataSourceResolver>();
 
             services.AddSingleton<GraphQLSchemaCreator>();
             services.AddSingleton<GQLFilterParser>();
